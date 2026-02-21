@@ -1,127 +1,159 @@
 """
-Class-based FastAPI router for the Kore.ai external agent endpoint.
+Multi-agent registry router for the Kore.ai external agent SDK.
 
-Provides ``AgentRouter``, which registers all routes onto a FastAPI app
-instance at construction time and implements the Kore.ai external agent
-request/response contract.
+Provides ``AgentRouter``, which manages a registry of named
+``BaseAgentHandler`` instances and registers a ``POST /agents/{name}``
+route for each one.
 """
 
+import os
 import uuid
 
 from fastapi import FastAPI, HTTPException
 from starlette.requests import Request
 
-from kore_external_agent_sdk.enums import DebugMode, SessionIdentityType, StreamMode
+from kore_external_agent_sdk.enums import DebugMode, SessionIdentityType
+from kore_external_agent_sdk.handler import BaseAgentHandler
 from kore_external_agent_sdk.logger import AgentLogger
 from kore_external_agent_sdk.models import (
     AgentRequest,
     AgentResponse,
-    DebugItem,
-    OutputItem,
     SessionInfo,
     SessionInfoOutput,
 )
 
 
 class AgentRouter:
-    """
-    Class-based router encapsulating all agent endpoint logic.
-    Routes are registered onto the FastAPI app instance at __init__ time.
+    """Multi-agent registry that registers ``POST /agents/{name}`` routes.
+
+    Each handler is registered under a unique name.  The router owns all
+    infrastructure (session validation, ID generation, debug enforcement,
+    error handling) and delegates only output production to the handler.
 
     Args:
-        app: The FastAPI application instance to register routes on.
+        app:    The FastAPI application instance to register routes on.
         logger: An ``AgentLogger`` instance used for structured logging.
 
     Example::
 
         from fastapi import FastAPI
         from kore_external_agent_sdk import AgentLogger, AgentRouter
+        from examples.echo_agent import EchoAgentHandler
 
         app = FastAPI()
         logger = AgentLogger()
-        AgentRouter(app, logger)
+        router = AgentRouter(app, logger)
+        router.register("echo", EchoAgentHandler())
+        # → POST /agents/echo
     """
 
     def __init__(self, app: FastAPI, logger: AgentLogger) -> None:
         self.app = app
         self._logger = logger
-        self._register_routes()
+        self._handlers: dict[str, tuple[BaseAgentHandler, str]] = {}
 
-    def _register_routes(self) -> None:
-        """Register all API routes on the FastAPI app.
+    def register(
+        self,
+        name: str,
+        handler: BaseAgentHandler,
+        app_id: str = "",
+    ) -> None:
+        """Register a handler under *name* and expose ``POST /agents/{name}``.
 
-        Currently registers a single ``POST /`` route mapped to
-        ``handle_agent_request``.
-        """
-        self.app.add_api_route(
-            "/",
-            self.handle_agent_request,
-            methods=["POST"],
-            response_model=AgentResponse,
-            summary="Agent Endpoint",
-            description="Receives an agent request and returns a structured agent response.",
-            tags=["Agent"],
-        )
-        self._logger.debug("Route registered", method="POST", path="/")
-
-    async def handle_agent_request(self, request: Request, payload: AgentRequest) -> AgentResponse:
-        """Handle a validated agent request and return a structured response.
-
-        Resolves ``sessionReference`` and ``userReference`` from the
-        ``sessionIdentity`` array, generates runtime identifiers, builds
-        output and optional debug thoughts, then assembles the full
-        ``AgentResponse``.
+        Resolves ``app_id`` in priority order: explicit arg → ``APP_ID`` env
+        var → ``"app-001"``.  Replaces the handler's construction-time logger
+        with one named after *name* at the router's current log level.
 
         Args:
-            request: The raw Starlette request (used to read ``request_id``
-                from middleware state).
-            payload: The validated ``AgentRequest`` parsed from the request body.
-
-        Returns:
-            A populated ``AgentResponse`` instance.
+            name:    URL slug for the agent (e.g. ``"echo"`` → ``/agents/echo``).
+            handler: A ``BaseAgentHandler`` instance.
+            app_id:  Optional Kore.ai app identifier; falls back to the
+                     ``APP_ID`` environment variable or ``"app-001"``.
 
         Raises:
-            HTTPException: 422 if ``sessionIdentity`` is missing either a
-                ``sessionReference`` or a ``userReference`` entry.
+            TypeError: If *handler* is not a ``BaseAgentHandler`` instance.
         """
+        if not isinstance(handler, BaseAgentHandler):
+            raise TypeError(
+                f"handler must be a BaseAgentHandler instance, "
+                f"got {type(handler).__name__!r}"
+            )
+        resolved_app_id = app_id or os.environ.get("APP_ID", "app-001")
+
+        # Replace the construction-time logger (named after the class) with one
+        # named after the registration name at the router's current log level.
+        handler.logger = AgentLogger(
+            name=name,
+            level=self._logger._logger.level,
+        )
+        self._handlers[name] = (handler, resolved_app_id)
+
+        endpoint = self._make_endpoint(name)
+        self.app.add_api_route(
+            f"/agents/{name}",
+            endpoint,
+            methods=["POST"],
+            response_model=AgentResponse,
+            summary=f"Agent: {name}",
+            description=f"Kore.ai external agent endpoint for '{name}'.",
+            tags=["Agent"],
+        )
+        self._logger.debug("Agent route registered", name=name, path=f"/agents/{name}")
+
+    def _make_endpoint(self, name: str):
+        """Return a FastAPI endpoint closure bound to *name*.
+
+        Uses a factory to avoid the late-binding pitfall where all closures
+        would reference the last value of *name* in a loop.
+
+        Args:
+            name: The agent registration name.
+
+        Returns:
+            An async callable suitable for ``app.add_api_route``.
+        """
+        async def endpoint(request: Request, payload: AgentRequest) -> AgentResponse:
+            return await self._handle_request(name, request, payload)
+
+        endpoint.__name__ = f"agent_{name.replace('-', '_')}"
+        return endpoint
+
+    async def _handle_request(
+        self,
+        name: str,
+        request: Request,
+        payload: AgentRequest,
+    ) -> AgentResponse:
+        """Shared infrastructure for all registered agents.
+
+        Validates session identity, generates runtime IDs, builds a
+        pre-populated response, delegates to the handler, enforces debug
+        mode, and mirrors ``output[0]`` to ``sessionInfo.output``.
+
+        Args:
+            name:    The registered agent name (used to look up handler).
+            request: The raw Starlette request.
+            payload: The validated ``AgentRequest``.
+
+        Returns:
+            A fully assembled ``AgentResponse``.
+
+        Raises:
+            HTTPException: 422 if session identity is incomplete.
+        """
+        handler, app_id = self._handlers[name]
         request_id = getattr(request.state, "request_id", "no-middleware")
 
         try:
-            debug_mode_raw = payload.debug.debugMode if payload.debug else DebugMode.no
-            stream_mode_raw = payload.stream.streamMode if payload.stream else StreamMode.messages
-
-            self._logger.debug(
-                "handle_agent_request entered",
-                request_id=request_id,
-                identity_count=len(payload.sessionIdentity),
-                input_count=len(payload.input),
-                debug_mode_raw=debug_mode_raw,
-                stream_mode_raw=stream_mode_raw,
-            )
-
-            # ── Resolve session identity ──────────────────────────────────────
-            session_reference = ""
-            user_reference = ""
-
+            # 1. Validate session identity
+            session_reference, user_reference = "", ""
             for item in payload.sessionIdentity:
                 if item.type == SessionIdentityType.session_reference:
                     session_reference = item.value
                 elif item.type == SessionIdentityType.user_reference:
                     user_reference = item.value
-                self._logger.debug(
-                    "Resolved identity item",
-                    request_id=request_id,
-                    identity_type=item.type,
-                    value=item.value,
-                )
 
             if not session_reference or not user_reference:
-                self._logger.warning(
-                    "Session identity validation failed",
-                    request_id=request_id,
-                    has_session_reference=bool(session_reference),
-                    has_user_reference=bool(user_reference),
-                )
                 raise HTTPException(
                     status_code=422,
                     detail=(
@@ -130,57 +162,17 @@ class AgentRouter:
                     ),
                 )
 
-            # ── Generate runtime identifiers ──────────────────────────────────
+            # 2. Generate runtime IDs
             message_id = f"msg-{uuid.uuid4().hex[:6]}"
             session_id = uuid.uuid4().hex[:8]
             user_id    = uuid.uuid4().hex[:8]
             run_id     = uuid.uuid4().hex[:8]
-            app_id     = "app-001"
 
-            self._logger.info(
-                "Runtime identifiers generated",
-                request_id=request_id,
-                message_id=message_id,
-                session_id=session_id,
-                user_id=user_id,
-                run_id=run_id,
-                app_id=app_id,
-            )
-
-            # ── Build output ──────────────────────────────────────────────────
-            output_content = f"Final answer to: {payload.input[0].content}"
-
-            # ── Populate debug thoughts based on mode ─────────────────────────
-            debug_mode = payload.debug.debugMode if payload.debug else DebugMode.no
-            thoughts: list[DebugItem] = []
-            if debug_mode in (DebugMode.full, DebugMode.thoughts):
-                thoughts = [
-                    DebugItem(type="thought", content="Analyzing the query..."),
-                    DebugItem(type="thought", content="Processing data..."),
-                ]
-
-            self._logger.debug(
-                "Debug mode resolved",
-                request_id=request_id,
-                debug_mode=debug_mode,
-                thoughts_count=len(thoughts),
-            )
-
-            # ── Assemble response ─────────────────────────────────────────────
-            self._logger.info(
-                "Agent response assembled",
-                request_id=request_id,
-                message_id=message_id,
-                session_reference=session_reference,
-                user_reference=user_reference,
-                output_length=len(output_content),
-                debug_count=len(thoughts),
-            )
-
-            return AgentResponse(
+            # 3. Build pre-populated response (empty output + debug)
+            pre_response = AgentResponse(
                 messageId=message_id,
-                output=[OutputItem(type="text", content=output_content)],
-                debug=thoughts,
+                output=[],
+                debug=[],
                 sessionInfo=SessionInfo(
                     status="idle",
                     conversationState="ACTIVE",
@@ -190,17 +182,80 @@ class AgentRouter:
                     sessionId=session_id,
                     runId=run_id,
                     appId=app_id,
-                    output=SessionInfoOutput(type="text", content=output_content),
+                    output=SessionInfoOutput(type="text", content=""),
                 ),
             )
+
+            # 4. Delegate to handler
+            result = await handler.process(payload, pre_response)
+
+            if not result.output:
+                raise ValueError(
+                    f"Handler '{name}' process() must set response.output "
+                    "to a non-empty list"
+                )
+
+            # 5. Enforce debug mode
+            debug_mode = payload.debug.debugMode if payload.debug else DebugMode.no
+            if debug_mode in (DebugMode.full, DebugMode.thoughts):
+                if not result.debug:
+                    result.debug = handler.get_debug_thoughts(payload.input[0].content)
+            else:
+                result.debug = []
+
+            # 6. Mirror output[0] → sessionInfo.output
+            result.sessionInfo.output = SessionInfoOutput(
+                type=result.output[0].type,
+                content=result.output[0].content,
+            )
+
+            self._logger.info(
+                "Agent response assembled",
+                agent=name,
+                request_id=request_id,
+                message_id=message_id,
+            )
+            return result
 
         except HTTPException:
             raise
         except Exception as exc:
             self._logger.error(
-                "Unexpected error in handle_agent_request",
+                "Unexpected error",
+                agent=name,
                 request_id=request_id,
                 exc_type=type(exc).__name__,
                 exc_message=str(exc),
             )
             raise
+
+    def update_log_level(self, level: int) -> None:
+        """Update log level for the router and all registered handler loggers.
+
+        Called from the FastAPI lifespan hook after uvicorn's own logging
+        configuration runs, ensuring ``LOG_LEVEL`` is applied consistently.
+
+        Args:
+            level: A stdlib logging integer level (e.g. ``logging.DEBUG``).
+        """
+        self._logger._logger.setLevel(level)
+        for handler, _ in self._handlers.values():
+            handler.logger._logger.setLevel(level)
+
+    async def startup(self) -> None:
+        """Call ``on_startup()`` on all registered handlers.
+
+        Invoked from the FastAPI lifespan startup hook.
+        """
+        for name, (handler, _) in self._handlers.items():
+            self._logger.info("Agent starting up", agent_name=name)
+            await handler.on_startup()
+
+    async def shutdown(self) -> None:
+        """Call ``on_shutdown()`` on all registered handlers.
+
+        Invoked from the FastAPI lifespan shutdown hook.
+        """
+        for name, (handler, _) in self._handlers.items():
+            self._logger.info("Agent shutting down", agent_name=name)
+            await handler.on_shutdown()

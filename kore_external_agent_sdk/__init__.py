@@ -13,6 +13,7 @@ Models:      AgentRequest, AgentResponse, SessionIdentityItem, InputPayload,
 Logging:     AgentLogger
 Middleware:  RequestLoggingMiddleware
 Router:      AgentRouter
+Handlers:    BaseAgentHandler
 """
 
 from kore_external_agent_sdk.enums import (
@@ -35,6 +36,7 @@ from kore_external_agent_sdk.models import (
     SessionInfoOutput,
     StreamConfig,
 )
+from kore_external_agent_sdk.handler import BaseAgentHandler
 from kore_external_agent_sdk.router import AgentRouter
 
 __all__ = [
@@ -59,4 +61,6 @@ __all__ = [
     "AgentLogger",
     "RequestLoggingMiddleware",
     "AgentRouter",
+    # Handlers
+    "BaseAgentHandler",
 ]

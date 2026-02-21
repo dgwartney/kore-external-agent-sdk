@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from examples.echo_agent import EchoAgentHandler
 from kore_external_agent_sdk import AgentLogger, AgentRouter, RequestLoggingMiddleware
 
 # ── Bootstrap ─────────────────────────────────────────────────────────────────
@@ -31,20 +32,27 @@ async def lifespan(app: FastAPI):
     # started and can interfere with logger state in multi-worker mode.
     level_name = os.environ.get("LOG_LEVEL", "INFO").upper()
     level = getattr(logging, level_name, logging.INFO)
-    logger._logger.setLevel(level)
+    # update_log_level sets the level on the router logger AND all handler
+    # loggers in one call.
+    router.update_log_level(level)
+    await router.startup()
     logger.info("Application ready", log_level=level_name)
     yield
+    await router.shutdown()
 
 
 app = FastAPI(
     title="Agent API",
     description="Class-based FastAPI agent endpoint, managed with uv.",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(RequestLoggingMiddleware, logger=logger)
-AgentRouter(app, logger)
+
+router = AgentRouter(app, logger)
+router.register("echo", EchoAgentHandler())
+# → POST /agents/echo   (sessionInfo.appId resolved from APP_ID env var, default "app-001")
 
 logger.info("Application startup complete", log_level=_log_level_name)
 

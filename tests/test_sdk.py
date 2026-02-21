@@ -102,7 +102,7 @@ def test_middleware_unknown_client_ip():
             new_callable=mock.PropertyMock,
             return_value=None,
         ):
-            client.post("/", json=VALID_PAYLOAD)
+            client.post("/agents/echo", json=VALID_PAYLOAD)
 
     # Find the "Request started" call and verify client_ip was "unknown".
     started_calls = [c for c in mock_info.call_args_list if c[0][0] == "Request started"]
@@ -123,7 +123,7 @@ def test_unexpected_exception_returns_500():
         "kore_external_agent_sdk.router.uuid.uuid4",
         side_effect=RuntimeError("boom"),
     ):
-        r = no_raise_client.post("/", json=VALID_PAYLOAD)
+        r = no_raise_client.post("/agents/echo", json=VALID_PAYLOAD)
 
     assert r.status_code == 500
 
@@ -135,5 +135,5 @@ def test_input_as_array_accepted():
         **VALID_PAYLOAD,
         "input": [{"type": "text", "content": "hi"}],
     }
-    r = client.post("/", json=payload)
+    r = client.post("/agents/echo", json=payload)
     assert r.status_code == 200

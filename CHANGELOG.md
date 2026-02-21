@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-02-21
+
+### Added
+- `BaseAgentHandler` abstract class with `process()`, `get_debug_thoughts()`,
+  `on_startup()`, `on_shutdown()`, and per-instance `self.logger`
+- `examples/echo_agent.py` — `EchoAgentHandler` reference implementation
+- `AgentRouter` redesigned as multi-agent registry: `register(name, handler, app_id="")`
+- Agent endpoints at `POST /agents/{name}` (was `POST /`)
+- `router.startup()` / `router.shutdown()` for coordinated lifecycle management
+- `router.update_log_level(level)` propagates level to all handler loggers
+- `APP_ID` environment variable honoured in `AgentRouter.register()` app_id resolution
+
+### Breaking Changes
+- Endpoint moved from `POST /` to `POST /agents/echo`
+
 ## [1.0.0] - 2026-02-21
 
 ### Added
