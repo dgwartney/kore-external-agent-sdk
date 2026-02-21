@@ -109,7 +109,7 @@ def test_debug_thought_content_values():
 
 # ── Optional stream field ─────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("mode", ["token", "messages"])
+@pytest.mark.parametrize("mode", ["tokens", "messages"])
 def test_stream_field_accepted(mode):
     payload = {**VALID_PAYLOAD, "stream": {"enable": "true", "streamMode": mode}}
     assert client.post("/agents/echo", json=payload).status_code == 200

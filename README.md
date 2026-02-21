@@ -443,7 +443,7 @@ The built-in server ships with one registered agent: `POST /agents/echo`.
   },
   "stream": {                      // optional
     "enable": true,
-    "streamMode": "messages"       // "token" | "messages"  (default: "messages")
+    "streamMode": "messages"       // "tokens" | "messages"  (default: "messages")
   }
 }
 ```
@@ -458,7 +458,7 @@ The built-in server ships with one registered agent: `POST /agents/echo`.
 | `input` | object or array | ✅ | Single `InputPayload` or array; `type` must be `"text"` |
 | `debug.debugMode` | enum | ❌ | `"full"` \| `"no"` (default) \| `"thoughts"` |
 | `debug.enable` | bool or string | ❌ | Accepted but not required to activate debug output |
-| `stream.streamMode` | enum | ❌ | `"token"` \| `"messages"` (default) |
+| `stream.streamMode` | enum | ❌ | `"tokens"` \| `"messages"` (default) |
 
 #### Response body
 

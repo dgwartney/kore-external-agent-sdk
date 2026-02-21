@@ -26,11 +26,11 @@ class StreamMode(str, Enum):
     """Specifies the streaming delivery mode for agent output.
 
     Members:
-        token: Stream output token-by-token.
+        tokens: Stream output token-by-token.
         messages: Stream output as complete messages.
     """
 
-    token = "token"
+    tokens = "tokens"
     messages = "messages"
 
 
