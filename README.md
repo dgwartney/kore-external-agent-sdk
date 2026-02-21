@@ -16,18 +16,19 @@ infrastructure code.
 4. [Quick Start](#quick-start)
 5. [All Commands](#all-commands)
 6. [Configuration](#configuration)
-7. [Building Your Own Agent](#building-your-own-agent)
+7. [Authentication](#authentication)
+8. [Building Your Own Agent](#building-your-own-agent)
    - [Step 1 — Subclass BaseAgentHandler](#step-1--subclass-baseagenthandler)
    - [Step 2 — Register with AgentRouter](#step-2--register-with-agentrouter)
    - [Step 3 — Lifecycle hooks](#step-3--lifecycle-hooks)
    - [Step 4 — Custom debug thoughts](#step-4--custom-debug-thoughts)
    - [Handler contract reference](#handler-contract-reference)
-8. [Logging Configuration](#logging-configuration)
-9. [API Reference](#api-reference)
-10. [SDK Usage](#sdk-usage)
-11. [Running Tests](#running-tests)
-12. [Dependency Management](#dependency-management)
-13. [Architecture Notes](#architecture-notes)
+9. [Logging Configuration](#logging-configuration)
+10. [API Reference](#api-reference)
+11. [SDK Usage](#sdk-usage)
+12. [Running Tests](#running-tests)
+13. [Dependency Management](#dependency-management)
+14. [Architecture Notes](#architecture-notes)
 
 ---
 
@@ -39,7 +40,8 @@ kore_external_agent_sdk/
 ├── enums.py          # DebugMode, StreamMode, InputType, SessionIdentityType
 ├── models.py         # Pydantic v2 request & response models
 ├── logger.py         # AgentLogger
-├── middleware.py     # RequestLoggingMiddleware
+├── key_store.py      # ApiKeyStore (SQLite + in-process cache)
+├── middleware.py     # RequestLoggingMiddleware, ApiKeyMiddleware
 ├── handler.py        # BaseAgentHandler abstract class
 └── router.py         # AgentRouter (multi-agent registry)
 
@@ -93,6 +95,7 @@ Send a request to the built-in echo agent:
 ```bash
 curl -s -X POST http://localhost:8000/agents/echo \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: my-secret-key" \
   -d '{
     "sessionIdentity": [
       {"type": "sessionReference", "value": "sess-abc123"},
@@ -101,6 +104,9 @@ curl -s -X POST http://localhost:8000/agents/echo \
     "input": {"type": "text", "content": "Hello agent"}
   }' | python3 -m json.tool
 ```
+
+> The `X-API-Key` header is only required when a key is registered for the path
+> in the SQLite database.  See [Authentication](#authentication).
 
 Expected response:
 
@@ -162,12 +168,50 @@ All configuration is read from environment variables (or a `.env` file — see `
 | `PORT` | `8000` | TCP port the server listens on. |
 | `WORKERS` | `4` | Number of uvicorn workers (prod mode). |
 | `APP_ID` | `app-001` | Application identifier embedded in every response's `sessionInfo.appId`. |
+| `DB_PATH` | `agent_api.db` | Path to the SQLite database file for API key storage. |
 
 `APP_ID` resolution priority (highest to lowest):
 
 1. Explicit `app_id` argument passed to `router.register()`
 2. `APP_ID` environment variable
 3. Hard-coded default `"app-001"`
+
+---
+
+## Authentication
+
+When an API key is registered for an agent path, every request to that path must
+include a matching `X-API-Key` header.
+
+### Registering a key
+
+Keys are stored in the SQLite database (`DB_PATH`, default `agent_api.db`):
+
+```bash
+sqlite3 agent_api.db \
+  "INSERT INTO api_keys VALUES ('/agents/echo', 'my-secret-key');"
+```
+
+### Making authenticated requests
+
+```bash
+curl -s -X POST http://localhost:8000/agents/echo \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: my-secret-key" \
+  -d '{"sessionIdentity":[{"type":"sessionReference","value":"s"},{"type":"userReference","value":"u"}],"input":{"type":"text","content":"hi"}}'
+```
+
+### Key lookup behaviour
+
+| Condition | Result |
+|---|---|
+| Header matches registered key | 200 (request proceeds) |
+| Header missing or wrong | 401 `{"detail":"Invalid or missing X-API-Key header"}` |
+| No key registered for the path | 401 |
+| Path is `/docs`, `/redoc`, or `/openapi.json` | Always allowed |
+
+Keys are cached in-process on first lookup. Add a key to the database and restart
+the server for it to take effect.
 
 ---
 
@@ -575,7 +619,9 @@ This project uses [uv](https://github.com/astral-sh/uv) exclusively. Do not use 
 - **`logger.py`** — `AgentLogger`: stdlib wrapper, ISO-8601 timestamps, `key=value` extras,
   single-handler-per-name guarantee (safe to construct multiple times with the same name)
 - **`middleware.py`** — `RequestLoggingMiddleware`: attaches `request_id` to `request.state`,
-  logs body at DEBUG, logs start/completion with timing at INFO
+  logs body at DEBUG, logs start/completion with timing at INFO; `ApiKeyMiddleware`: validates
+  `X-API-Key` header against `ApiKeyStore`, rejects unknown paths with 401
+- **`key_store.py`** — `ApiKeyStore`: SQLite-backed per-path key lookup with in-process dict cache
 - **`handler.py`** — `BaseAgentHandler`: abstract base class; subclasses implement `process()` and
   optionally `on_startup()`, `on_shutdown()`, `get_debug_thoughts()`; a per-instance logger is
   created at construction time named after the concrete subclass
@@ -594,7 +640,9 @@ session/user/run IDs use 8 chars.
 **Import graph (no circular imports):**
 ```
 models.py, logger.py, enums.py   ← no intra-SDK deps
+key_store.py                     ← stdlib only (asyncio, sqlite3)
 handler.py                       ← models.py, logger.py
+middleware.py                    ← key_store.py, logger.py, starlette
 router.py                        ← handler.py, enums.py, logger.py, models.py
 __init__.py                      ← all SDK modules
 examples/echo_agent.py           ← kore_external_agent_sdk

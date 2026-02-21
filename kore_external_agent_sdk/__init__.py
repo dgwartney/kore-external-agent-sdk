@@ -11,7 +11,7 @@ Models:      AgentRequest, AgentResponse, SessionIdentityItem, InputPayload,
              DebugConfig, StreamConfig, OutputItem, DebugItem,
              SessionInfo, SessionInfoOutput
 Logging:     AgentLogger
-Middleware:  RequestLoggingMiddleware
+Middleware:  RequestLoggingMiddleware, ApiKeyMiddleware
 Router:      AgentRouter
 Handlers:    BaseAgentHandler
 """
@@ -22,8 +22,9 @@ from kore_external_agent_sdk.enums import (
     SessionIdentityType,
     StreamMode,
 )
+from kore_external_agent_sdk.key_store import ApiKeyStore
 from kore_external_agent_sdk.logger import AgentLogger
-from kore_external_agent_sdk.middleware import RequestLoggingMiddleware
+from kore_external_agent_sdk.middleware import ApiKeyMiddleware, RequestLoggingMiddleware
 from kore_external_agent_sdk.models import (
     AgentRequest,
     AgentResponse,
@@ -59,6 +60,8 @@ __all__ = [
     "SessionInfoOutput",
     # Infrastructure
     "AgentLogger",
+    "ApiKeyMiddleware",
+    "ApiKeyStore",
     "RequestLoggingMiddleware",
     "AgentRouter",
     # Handlers

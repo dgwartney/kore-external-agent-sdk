@@ -1,6 +1,6 @@
 [project]
 name = "kore-external-agent-sdk"
-version = "1.1.0"
+version = "1.2.0"
 description = "PyPI-compatible SDK for building Kore.ai-compatible external agent endpoints on top of FastAPI"
 readme = "README.md"
 requires-python = ">=3.12"

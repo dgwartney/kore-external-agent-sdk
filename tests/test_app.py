@@ -4,9 +4,14 @@ Run with:  uv run pytest -v
 """
 import pytest
 from fastapi.testclient import TestClient
-from app import app
+from app import app, key_store
 
-client = TestClient(app)
+# Inject a test API key into the in-process cache so the auth middleware
+# allows requests without requiring the real agent_api.db file to exist.
+_TEST_KEY = "test-key"
+key_store._cache["/agents/echo"] = _TEST_KEY
+
+client = TestClient(app, headers={"X-API-Key": _TEST_KEY})
 
 # ── Shared fixture payload ────────────────────────────────────────────────────
 

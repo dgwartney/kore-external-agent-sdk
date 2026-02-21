@@ -15,14 +15,22 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from examples.echo_agent import EchoAgentHandler
-from kore_external_agent_sdk import AgentLogger, AgentRouter, RequestLoggingMiddleware
+from kore_external_agent_sdk import (
+    AgentLogger,
+    AgentRouter,
+    ApiKeyMiddleware,
+    ApiKeyStore,
+    RequestLoggingMiddleware,
+)
 
 # ── Bootstrap ─────────────────────────────────────────────────────────────────
 
 _log_level_name = os.environ.get("LOG_LEVEL", "INFO").upper()
 _log_level = getattr(logging, _log_level_name, logging.INFO)
+_db_path = os.environ.get("DB_PATH", "agent_api.db")
 
 logger = AgentLogger(name="agent_api", level=_log_level)
+key_store = ApiKeyStore(db_path=_db_path)
 
 
 @asynccontextmanager
@@ -44,11 +52,12 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Agent API",
     description="Class-based FastAPI agent endpoint, managed with uv.",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
-app.add_middleware(RequestLoggingMiddleware, logger=logger)
+app.add_middleware(ApiKeyMiddleware, key_store=key_store, logger=logger)  # inner
+app.add_middleware(RequestLoggingMiddleware, logger=logger)                # outer
 
 router = AgentRouter(app, logger)
 router.register("echo", EchoAgentHandler())

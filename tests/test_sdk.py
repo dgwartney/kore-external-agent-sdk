@@ -9,9 +9,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kore_external_agent_sdk.logger import AgentLogger
-from app import app
+from app import app, key_store
 
-client = TestClient(app)
+# Inject a test API key so auth middleware allows requests in these unit tests.
+_TEST_KEY = "test-key"
+key_store._cache["/agents/echo"] = _TEST_KEY
+
+client = TestClient(app, headers={"X-API-Key": _TEST_KEY})
 
 VALID_PAYLOAD = {
     "sessionIdentity": [
@@ -117,7 +121,7 @@ def test_unexpected_exception_returns_500():
     # sessionIdentity validation passes (the 1st uuid4 call = message_id).
     # Use raise_server_exceptions=False so the TestClient converts the 500
     # into an HTTP response rather than propagating the exception.
-    no_raise_client = TestClient(app, raise_server_exceptions=False)
+    no_raise_client = TestClient(app, raise_server_exceptions=False, headers={"X-API-Key": _TEST_KEY})
 
     with mock.patch(
         "kore_external_agent_sdk.router.uuid.uuid4",

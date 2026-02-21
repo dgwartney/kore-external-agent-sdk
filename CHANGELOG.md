@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-02-21
+
+### Added
+- `ApiKeyStore` — SQLite-backed per-path API key store with in-process dict cache
+- `ApiKeyMiddleware` — enforces `X-API-Key` header; unregistered paths denied by default
+- `DB_PATH` environment variable controls SQLite file location (default `agent_api.db`)
+- `/docs`, `/redoc`, `/openapi.json` always exempt from key check
+
 ## [1.1.0] - 2026-02-21
 
 ### Added
