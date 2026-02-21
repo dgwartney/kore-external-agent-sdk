@@ -3,6 +3,7 @@
 # run.sh — uv task runner for Agent API
 # Usage: ./run.sh <command>
 # =============================================================================
+set -x
 set -euo pipefail
 
 CMD="${1:-help}"
@@ -19,12 +20,16 @@ case "$CMD" in
     echo "▶ Starting development server with hot-reload..."
     echo "  → http://localhost:8000"
     echo "  → http://localhost:8000/docs  (Swagger UI)"
-    uv run uvicorn app:app --host 0.0.0.0 --port 8000 --reload
+    export LOG_LEVEL="${LOG_LEVEL:-debug}"
+    _LOG_LEVEL=$(echo "$LOG_LEVEL" | tr '[:upper:]' '[:lower:]')
+    uv run uvicorn app:app --host 0.0.0.0 --port 8000 --reload --log-level "$_LOG_LEVEL"
     ;;
 
   start)
     echo "▶ Starting production server (4 workers)..."
-    uv run uvicorn app:app --host 0.0.0.0 --port 8000 --workers 4
+    export LOG_LEVEL="${LOG_LEVEL:-info}"
+    _LOG_LEVEL=$(echo "$LOG_LEVEL" | tr '[:upper:]' '[:lower:]')
+    uv run uvicorn app:app --host 0.0.0.0 --port 8000 --workers 4 --log-level "$_LOG_LEVEL"
     ;;
 
   test)
@@ -34,7 +39,8 @@ case "$CMD" in
 
   test-cov)
     echo "▶ Running tests with coverage..."
-    uv run --group dev pytest -v --tb=short
+    uv run --group dev pytest -v --cov=kore_external_agent_sdk \
+        --cov-report=term-missing --cov-fail-under=90
     ;;
 
   lint)
@@ -72,7 +78,7 @@ case "$CMD" in
 
   Quality
     test          Run pytest test suite
-    test-cov      Run tests with short traceback output
+    test-cov      Run tests with coverage (≥90% enforced)
     lint          Check code with ruff
     format        Auto-format code with ruff
 

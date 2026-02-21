@@ -1,188 +1,52 @@
-import uuid
-from enum import Enum
-from typing import Optional
+"""
+FastAPI entry point for the Kore.ai external agent API.
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+Wires together ``AgentLogger``, ``RequestLoggingMiddleware``, and
+``AgentRouter`` from ``kore_external_agent_sdk`` into a runnable ASGI
+application.  The ``LOG_LEVEL`` environment variable is re-applied inside
+the lifespan hook to ensure it takes effect after uvicorn's own logging
+configuration runs.
+"""
 
+import logging
+import os
+from contextlib import asynccontextmanager
 
-# ── Enums ─────────────────────────────────────────────────────────────────────
+from fastapi import FastAPI
 
-class DebugMode(str, Enum):
-    full = "full"
-    no = "no"
-    thoughts = "thoughts"
+from kore_external_agent_sdk import AgentLogger, AgentRouter, RequestLoggingMiddleware
 
+# ── Bootstrap ─────────────────────────────────────────────────────────────────
 
-class StreamMode(str, Enum):
-    token = "token"
-    messages = "messages"
+_log_level_name = os.environ.get("LOG_LEVEL", "INFO").upper()
+_log_level = getattr(logging, _log_level_name, logging.INFO)
 
-
-class InputType(str, Enum):
-    text = "text"
-
-
-class SessionIdentityType(str, Enum):
-    session_reference = "sessionReference"
-    user_reference = "userReference"
+logger = AgentLogger(name="agent_api", level=_log_level)
 
 
-# ── Request Models ────────────────────────────────────────────────────────────
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Re-read and re-apply LOG_LEVEL here so it takes effect after uvicorn's
+    # own logging.config.dictConfig() call, which runs before the app is fully
+    # started and can interfere with logger state in multi-worker mode.
+    level_name = os.environ.get("LOG_LEVEL", "INFO").upper()
+    level = getattr(logging, level_name, logging.INFO)
+    logger._logger.setLevel(level)
+    logger.info("Application ready", log_level=level_name)
+    yield
 
-class SessionIdentityItem(BaseModel):
-    type: SessionIdentityType
-    value: str
-
-
-class InputPayload(BaseModel):
-    type: InputType
-    content: str
-
-
-class DebugConfig(BaseModel):
-    enable: Optional[str] = None
-    debugMode: Optional[DebugMode] = DebugMode.no
-
-
-class StreamConfig(BaseModel):
-    enable: Optional[str] = None
-    streamMode: Optional[StreamMode] = StreamMode.messages
-
-
-class AgentRequest(BaseModel):
-    sessionIdentity: list[SessionIdentityItem]
-    input: InputPayload
-    debug: Optional[DebugConfig] = None
-    stream: Optional[StreamConfig] = None
-
-
-# ── Response Models ───────────────────────────────────────────────────────────
-
-class OutputItem(BaseModel):
-    type: str
-    content: str
-
-
-class DebugItem(BaseModel):
-    type: str
-    content: str
-
-
-class SessionInfoOutput(BaseModel):
-    type: str
-    content: str
-
-
-class SessionInfo(BaseModel):
-    status: str
-    conversationState: str
-    userReference: str
-    sessionReference: str
-    userId: str
-    sessionId: str
-    runId: Optional[str] = None
-    appId: str
-    output: SessionInfoOutput
-
-
-class AgentResponse(BaseModel):
-    messageId: str
-    output: list[OutputItem]
-    debug: list[DebugItem]
-    sessionInfo: SessionInfo
-
-
-# ── Router Class ──────────────────────────────────────────────────────────────
-
-class AgentRouter:
-    """
-    Class-based router encapsulating all agent endpoint logic.
-    Routes are registered onto the FastAPI app instance at __init__ time.
-    """
-
-    def __init__(self, app: FastAPI) -> None:
-        self.app = app
-        self._register_routes()
-
-    def _register_routes(self) -> None:
-        self.app.add_api_route(
-            "/",
-            self.handle_agent_request,
-            methods=["POST"],
-            response_model=AgentResponse,
-            summary="Agent Endpoint",
-            description="Receives an agent request and returns a structured agent response.",
-            tags=["Agent"],
-        )
-
-    async def handle_agent_request(self, payload: AgentRequest) -> AgentResponse:
-        # ── Resolve session identity ──────────────────────────────────────────
-        session_reference = ""
-        user_reference = ""
-
-        for item in payload.sessionIdentity:
-            if item.type == SessionIdentityType.session_reference:
-                session_reference = item.value
-            elif item.type == SessionIdentityType.user_reference:
-                user_reference = item.value
-
-        if not session_reference or not user_reference:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "sessionIdentity must include both "
-                    "'sessionReference' and 'userReference' entries."
-                ),
-            )
-
-        # ── Generate runtime identifiers ──────────────────────────────────────
-        message_id = f"msg-{uuid.uuid4().hex[:6]}"
-        session_id = uuid.uuid4().hex[:8]
-        user_id    = uuid.uuid4().hex[:8]
-        run_id     = uuid.uuid4().hex[:8]
-        app_id     = "app-001"
-
-        # ── Build output ──────────────────────────────────────────────────────
-        output_content = f"Final answer to: {payload.input.content}"
-
-        # ── Populate debug thoughts based on mode ─────────────────────────────
-        debug_mode = payload.debug.debugMode if payload.debug else DebugMode.no
-        thoughts: list[DebugItem] = []
-        if debug_mode in (DebugMode.full, DebugMode.thoughts):
-            thoughts = [
-                DebugItem(type="thought", content="Analyzing the query..."),
-                DebugItem(type="thought", content="Processing data..."),
-            ]
-
-        # ── Assemble response ─────────────────────────────────────────────────
-        return AgentResponse(
-            messageId=message_id,
-            output=[OutputItem(type="text", content=output_content)],
-            debug=thoughts,
-            sessionInfo=SessionInfo(
-                status="idle",
-                conversationState="ACTIVE",
-                userReference=user_reference,
-                sessionReference=session_reference,
-                userId=user_id,
-                sessionId=session_id,
-                runId=run_id,
-                appId=app_id,
-                output=SessionInfoOutput(type="text", content=output_content),
-            ),
-        )
-
-
-# ── Application Bootstrap ─────────────────────────────────────────────────────
 
 app = FastAPI(
     title="Agent API",
     description="Class-based FastAPI agent endpoint, managed with uv.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
-AgentRouter(app)  # registers all routes
+app.add_middleware(RequestLoggingMiddleware, logger=logger)
+AgentRouter(app, logger)
+
+logger.info("Application startup complete", log_level=_log_level_name)
 
 
 if __name__ == "__main__":

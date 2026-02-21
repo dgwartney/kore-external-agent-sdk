@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-02-21
+
+### Added
+- Initial release as `kore-external-agent-sdk` PyPI package
+- `AgentLogger` — stdlib-backed structured logger with ISO-8601 format and `key=value` extras
+- `RequestLoggingMiddleware` — per-request ID generation, body logging at DEBUG, timing
+- `AgentRouter` — class-based FastAPI router for the Kore.ai external agent contract
+- Pydantic v2 models: `AgentRequest`, `AgentResponse`, and all supporting types
+- Enums: `DebugMode`, `StreamMode`, `InputType`, `SessionIdentityType`
+- Full docstrings on all public modules, classes, and methods
+- 90%+ test coverage enforced via `pytest-cov`
+- `LOG_LEVEL` environment variable support; lifespan hook re-applies level after uvicorn startup
+- `input` field accepts both single-object and array form via Pydantic validator
+- `debug.enable` / `stream.enable` accept both bool and string values
+- Unknown request fields (e.g. `metadata`) silently ignored via `ConfigDict(extra="ignore")`
+
+[Unreleased]: https://github.com/your-org/kore-external-agent-sdk/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/your-org/kore-external-agent-sdk/releases/tag/v1.0.0

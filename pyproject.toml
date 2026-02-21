@@ -1,11 +1,12 @@
 [project]
-name = "agent-api"
+name = "kore-external-agent-sdk"
 version = "1.0.0"
-description = "FastAPI class-based agent endpoint managed with uv"
+description = "PyPI-compatible SDK for building Kore.ai-compatible external agent endpoints on top of FastAPI"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.129.0",
+    "pydantic>=2.0.0",
     "uvicorn[standard]>=0.41.0",
 ]
 
@@ -14,11 +15,17 @@ dev = [
     "httpx>=0.28.1",
     "pytest>=9.0.2",
     "pytest-asyncio>=1.3.0",
+    "pytest-cov>=6.0.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 
-[tool.uv]
-package = false
+[tool.coverage.run]
+source = ["kore_external_agent_sdk"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
