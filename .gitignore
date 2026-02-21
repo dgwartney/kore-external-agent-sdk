@@ -1,0 +1,22 @@
+# Virtual environment (managed by uv)
+.venv/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Test / lint caches
+.pytest_cache/
+.ruff_cache/
+
+# Distribution / packaging
+dist/
+*.egg-info/
+
+# Environment variables
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
